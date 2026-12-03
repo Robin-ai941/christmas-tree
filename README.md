@@ -67,8 +67,10 @@ python serve.py
 | `←` `→` | 翻照片 |
 | `Esc` | 从看照片退回圣诞树 |
 | 左键拖拽 | 转视角 |
-| 滚轮 | 缩放 |
+| 滚轮 | 树形/散开时缩放，看照片时翻页 |
 | 点左右半边 | 翻照片（看照片状态下） |
+
+点击摄像头小窗的 `×` 会关闭摄像头并释放手势模型；点击「重试摄像头」会重新开启摄像头和手势识别。
 
 ## 🌐 部署到 GitHub Pages（可选）
 
@@ -90,6 +92,8 @@ python serve.py
 - **原生 ES Module**，无构建步骤，无框架
 
 树的粒子用 `THREE.Points` + 自定义 ShaderMaterial 绘制，5500 个点只有 1 次 draw call。
+
+开发时可用 Node.js 18 或以上版本运行交互回归测试：`node --test tests/interaction.test.cjs`。测试不需要摄像头或额外依赖。
 
 ## 📁 目录结构
 

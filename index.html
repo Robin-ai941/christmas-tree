@@ -354,7 +354,6 @@
 
     <script type="module">
         import * as THREE from 'three';
-        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
         import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
         import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
         import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -405,7 +404,9 @@
             rotation: { x: 0, y: 0 },
             // 捏合手势：按"边沿"触发（从没捏到捏住算一次）
             pinch: { wasDown: false, cooldownUntil: 0 },
-            wheelCooldown: 0
+            wheelCooldown: 0,
+            dragging: false,
+            manualView: false
         };
 
         let scene, camera, renderer, composer;
@@ -453,8 +454,7 @@
                 if (wrap) wrap.style.display = 'none';
                 debugInfo.innerText = camAllowed ? '手势已跳过（?nogesture）' : '手机端：拖动转视角，双指缩放';
             } else {
-                initMediaPipe().catch(() => {});
-                startCameraSimple();
+                startCameraAndGestures();
             }
             
             const loader = document.getElementById('loader');
@@ -1357,23 +1357,48 @@
 
         // --- MEDIAPIPE (Adaptive Fix) ---
         function stopCamera() {
+            cameraEnabled = false;
+            cameraRequestId++;
+            modelRequestId++;
+            cameraStarting = false;
+            modelInitPromise = null;
             if (video && video.srcObject) {
                 const tracks = video.srcObject.getTracks();
                 tracks.forEach(t => t.stop());
                 video.srcObject = null;
             }
+            if (handLandmarker) handLandmarker.close();
+            handLandmarker = null;
+            STATE.hand.detected = false;
+            STATE.pinch.wasDown = false;
+            lastVideoTime = -1;
         }
 
         let cameraStarting = false;
+        let cameraEnabled = false;
+        let cameraRequestId = 0;
+        let modelRequestId = 0;
+        let modelInitPromise = null;
+        let predictionStarted = false;
+
+        function startCameraAndGestures(deviceId) {
+            cameraEnabled = true;
+            initMediaPipe();
+            startCameraSimple(deviceId);
+        }
+
         function startCameraSimple(deviceId) {
             // 只允许一个摄像头请求在跑，防止重复弹授权窗
             if (cameraStarting) return;
             if (video && video.srcObject && !deviceId) return;
             cameraStarting = true;
+            const requestId = ++cameraRequestId;
+            cameraEnabled = true;
             video = document.getElementById('webcam');
             const constraints = { video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' } };
             if (navigator.mediaDevices?.enumerateDevices) {
-                navigator.mediaDevices.enumerateDevices().then(devices => {
+                return navigator.mediaDevices.enumerateDevices().then(devices => {
+                    if (!cameraEnabled || requestId !== cameraRequestId) return null;
                     const cams = devices.filter(d => d.kind === 'videoinput');
                     const sel = document.getElementById('camera-select');
                     if (sel) {
@@ -1396,47 +1421,77 @@
                     return navigator.mediaDevices.getUserMedia(constraints);
                 }).then(stream => {
                     if (!stream) return;
-                    stopCamera();
+                    // 关闭或重试后，旧请求即使成功也不能重新打开摄像头。
+                    if (!cameraEnabled || requestId !== cameraRequestId) {
+                        stream.getTracks().forEach(t => t.stop());
+                        return;
+                    }
+                    if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
                     video.srcObject = stream;
-                    if (!video._predictStarted) {
-                        video.addEventListener("loadeddata", predictWebcam);
-                        video._predictStarted = true;
+                    lastVideoTime = -1;
+                    if (!predictionStarted) {
+                        predictionStarted = true;
+                        predictWebcam();
                     }
                     debugInfo.innerText = "摄像头已开启";
                     const wrap = document.getElementById('webcam-wrapper');
                     if (wrap) wrap.style.display = '';
                 }).catch(e => {
-                    cameraStarting = false;
+                    if (!cameraEnabled || requestId !== cameraRequestId) return;
                     debugInfo.innerText = "摄像头错误：" + e.message;
-                }).finally(() => { cameraStarting = false; });
+                }).finally(() => {
+                    if (requestId === cameraRequestId) cameraStarting = false;
+                });
             }
+            cameraStarting = false;
+            debugInfo.innerText = "当前浏览器环境无法访问摄像头，鼠标操作照常";
         }
-        async function initMediaPipe() {
+        function initMediaPipe() {
             // 只加载手部识别模型，不再单独申请摄像头。
             // 摄像头只由 startCameraSimple() 申请一次，避免弹两次授权窗。
+            if (handLandmarker) return Promise.resolve(handLandmarker);
+            if (modelInitPromise) return modelInitPromise;
+            const requestId = ++modelRequestId;
             video = document.getElementById('webcam');
-            const vision = await FilesetResolver.forVisionTasks(
-                "./vendor/mp/wasm"
-            );
             // 注意：这里必须用 CPU。
             // GPU delegate 会和 Three.js 抢同一个 WebGL 上下文，
             // 在部分机器（尤其核显/双显卡笔记本）上会把主线程整帧堵死，
             // 表现就是摄像头停在第 1 帧、整页卡住。
-            try {
-                handLandmarker = await HandLandmarker.createFromOptions(vision, {
-                    baseOptions: {
-                        modelAssetPath: `./vendor/mp/hand_landmarker.task`,
-                        delegate: "CPU"
-                    },
-                    runningMode: "VIDEO",
-                    numHands: 1
-                });
-                debugInfo.innerText = "手部模型已加载，请伸出手。";
-            } catch (err) {
-                handLandmarker = null;
-                debugInfo.innerText = "手势不可用，鼠标操作照常";
-                console.warn('手势模型加载失败：', err);
-            }
+            modelInitPromise = Promise.resolve().then(async () => {
+                try {
+                    const vision = await FilesetResolver.forVisionTasks("./vendor/mp/wasm");
+                    if (!cameraEnabled || requestId !== modelRequestId) return null;
+                    const model = await HandLandmarker.createFromOptions(vision, {
+                        baseOptions: {
+                            modelAssetPath: `./vendor/mp/hand_landmarker.task`,
+                            delegate: "CPU"
+                        },
+                        runningMode: "VIDEO",
+                        numHands: 1
+                    });
+                    if (!cameraEnabled || requestId !== modelRequestId) {
+                        model.close();
+                        return null;
+                    }
+                    handLandmarker = model;
+                    lastVideoTime = -1;
+                    lastDetectAt = 0;
+                    detectCost = 0;
+                    detectStrikes = 0;
+                    detectInterval = 120;
+                    debugInfo.innerText = "手部模型已加载，请伸出手。";
+                    return model;
+                } catch (err) {
+                    if (!cameraEnabled || requestId !== modelRequestId) return null;
+                    handLandmarker = null;
+                    debugInfo.innerText = "手势不可用，鼠标操作照常";
+                    console.warn('手势模型加载失败：', err);
+                    return null;
+                } finally {
+                    if (requestId === modelRequestId) modelInitPromise = null;
+                }
+            });
+            return modelInitPromise;
         }
 
         let lastVideoTime = -1;
@@ -1464,7 +1519,10 @@
             } catch (err) {
                 detectStrikes++;
                 if (detectStrikes >= 5) {
+                    handLandmarker.close();
                     handLandmarker = null;
+                    STATE.hand.detected = false;
+                    STATE.pinch.wasDown = false;
                     debugInfo.innerText = "手势识别已自动关闭，鼠标照常可用";
                 }
                 return;
@@ -1507,6 +1565,7 @@
 
         function processGestures(result) {
             if (result.landmarks && result.landmarks.length > 0) {
+                if (!STATE.dragging) STATE.manualView = false;
                 STATE.hand.detected = true;
                 const lm = result.landmarks[0];
                 STATE.hand.x = (lm[9].x - 0.5) * 2; 
@@ -1609,7 +1668,84 @@
             }
         }
 
+        function setupViewControls() {
+            const canvas = renderer.domElement;
+            const pointers = new Map();
+            let manipulated = false;
+            let suppressClickUntil = 0;
+            canvas.style.touchAction = 'none';
+
+            const pinchDistance = () => {
+                const [a, b] = [...pointers.values()];
+                return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+            };
+
+            canvas.addEventListener('pointerdown', (e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                if (!pointers.size) manipulated = false;
+                pointers.set(e.pointerId, {
+                    x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY
+                });
+                canvas.setPointerCapture(e.pointerId);
+                STATE.dragging = true;
+            });
+
+            canvas.addEventListener('pointermove', (e) => {
+                const p = pointers.get(e.pointerId);
+                if (!p) return;
+                const oldDistance = pinchDistance();
+                const dx = e.clientX - p.x;
+                const dy = e.clientY - p.y;
+                p.x = e.clientX;
+                p.y = e.clientY;
+                if (pointers.size >= 2) {
+                    const distance = pinchDistance();
+                    if (oldDistance > 0 && distance > 0) {
+                        STATE.zoom = Math.max(0.55, Math.min(2.4, STATE.zoom * distance / oldDistance));
+                        manipulated = true;
+                    }
+                } else if (manipulated || Math.hypot(p.x - p.startX, p.y - p.startY) > 5) {
+                    STATE.rotation.y += dx / window.innerWidth * Math.PI * 2;
+                    STATE.rotation.x = Math.max(-Math.PI * 0.4, Math.min(Math.PI * 0.4,
+                        STATE.rotation.x + dy / window.innerHeight * Math.PI));
+                    manipulated = true;
+                }
+                if (manipulated) STATE.manualView = true;
+            });
+
+            const releasePointer = (e) => {
+                if (!pointers.delete(e.pointerId)) return;
+                STATE.dragging = pointers.size > 0;
+                if (manipulated) suppressClickUntil = performance.now() + 400;
+                if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+            };
+            canvas.addEventListener('pointerup', releasePointer);
+            canvas.addEventListener('pointercancel', releasePointer);
+            canvas.addEventListener('lostpointercapture', releasePointer);
+            window.addEventListener('blur', () => {
+                for (const id of [...pointers.keys()]) releasePointer({ pointerId: id });
+            });
+            // 拖动或双指缩放结束后的 click 不能误触照片翻页。
+            canvas.addEventListener('click', (e) => {
+                if (performance.now() < suppressClickUntil) e.stopPropagation();
+            });
+            canvas.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                if (!e.deltaY) return;
+                if (STATE.mode === 'FOCUS' && STATE.photoCount) {
+                    const now = performance.now();
+                    if (now < STATE.wheelCooldown) return;
+                    STATE.wheelCooldown = now + 320;
+                    setFocusIndex(STATE.focusIndex + (e.deltaY > 0 ? 1 : -1));
+                } else {
+                    const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1);
+                    STATE.zoom = Math.max(0.55, Math.min(2.4, STATE.zoom * Math.exp(-delta * 0.001)));
+                }
+            }, { passive: false });
+        }
+
         function setupEvents() {
+            setupViewControls();
             window.addEventListener('resize', () => {
                 camera.aspect = window.innerWidth / window.innerHeight;
                 camera.updateProjectionMatrix();
@@ -1626,7 +1762,6 @@
             const camClose = document.getElementById('cam-close');
             if (camClose) camClose.addEventListener('click', (e) => {
                 e.stopPropagation();
-                handLandmarker = null;
                 stopCamera();
                 const wrap = document.getElementById('webcam-wrapper');
                 if (wrap) wrap.style.display = 'none';
@@ -1636,7 +1771,7 @@
             if (retryBtn) retryBtn.addEventListener('click', () => {
                 const sel = document.getElementById('camera-select');
                 const id = sel && sel.value ? sel.value : undefined;
-                startCameraSimple(id);
+                startCameraAndGestures(id);
             });
             const camSel = document.getElementById('camera-select');
             if (camSel) camSel.addEventListener('change', () => startCameraSimple(camSel.value));
@@ -1646,44 +1781,6 @@
             if (treeBtn) treeBtn.addEventListener('click', () => { STATE.mode = 'TREE'; STATE.focusTarget = null; });
             const focusBtn = document.getElementById('focus-btn');
             if (focusBtn) focusBtn.addEventListener('click', () => { enterFocus(); });
-            window.addEventListener('mousemove', (e) => {
-                const nx = (e.clientX / window.innerWidth - 0.5) * 2;
-                const ny = (e.clientY / window.innerHeight - 0.5) * 2;
-                STATE.hand.x = nx;
-                STATE.hand.y = ny;
-                STATE.hand.detected = true;
-            });
-
-            // —— 手机触摸：单指拖动转视角，双指捏合缩放 ——
-            let touchLastDist = 0;
-            window.addEventListener('touchstart', (e) => {
-                if (e.touches.length === 2) {
-                    touchLastDist = Math.hypot(
-                        e.touches[0].clientX - e.touches[1].clientX,
-                        e.touches[0].clientY - e.touches[1].clientY
-                    );
-                }
-            }, { passive: true });
-
-            window.addEventListener('touchmove', (e) => {
-                if (e.touches.length === 1) {
-                    const t = e.touches[0];
-                    STATE.hand.x = (t.clientX / window.innerWidth - 0.5) * 2;
-                    STATE.hand.y = (t.clientY / window.innerHeight - 0.5) * 2;
-                    STATE.hand.detected = true;
-                } else if (e.touches.length === 2) {
-                    const d = Math.hypot(
-                        e.touches[0].clientX - e.touches[1].clientX,
-                        e.touches[0].clientY - e.touches[1].clientY
-                    );
-                    if (touchLastDist > 0) {
-                        STATE.zoom = Math.max(0.55, Math.min(2.4, STATE.zoom * (d / touchLastDist)));
-                    }
-                    touchLastDist = d;
-                }
-            }, { passive: true });
-
-            window.addEventListener('touchend', () => { touchLastDist = 0; }, { passive: true });
 
             // 看照片时，鼠标也能翻：点左/右半边，或者滚一格
             // （手势不稳的时候有兜底，不至于卡住没法用）
@@ -1694,13 +1791,6 @@
                 setFocusIndex(STATE.focusIndex + (e.clientX > window.innerWidth / 2 ? 1 : -1));
             });
 
-            window.addEventListener('wheel', (e) => {
-                if (STATE.mode !== 'FOCUS' || !STATE.photoCount) return;
-                const now = performance.now();
-                if (now < STATE.wheelCooldown) return;
-                STATE.wheelCooldown = now + 320;
-                setFocusIndex(STATE.focusIndex + (e.deltaY > 0 ? 1 : -1));
-            }, { passive: true });
             
             window.addEventListener('keydown', (e) => {
                 const k = e.key.toLowerCase();
@@ -1750,7 +1840,9 @@
             camera.position.z += (wantZ - camera.position.z) * (1 - Math.exp(-2.2 * dt));
 
             // Rotation Logic
-            if (STATE.mode === 'SCATTER' && STATE.hand.detected) {
+            if (STATE.dragging) {
+                // 拖动时视角由指针控制，自动旋转和手势暂时让出控制。
+            } else if (STATE.mode === 'SCATTER' && STATE.hand.detected && !STATE.manualView) {
                 const targetRotY = STATE.hand.x * Math.PI * 0.9; 
                 const targetRotX = STATE.hand.y * Math.PI * 0.25;
                 const k = 1 - Math.exp(-3.5 * dt);
@@ -1759,7 +1851,7 @@
             } else {
                 if (STATE.mode === 'TREE') {
                     STATE.rotation.y += 0.3 * dt;
-                    STATE.rotation.x += (0 - STATE.rotation.x) * (1 - Math.exp(-2 * dt));
+                    if (!STATE.manualView) STATE.rotation.x += (0 - STATE.rotation.x) * (1 - Math.exp(-2 * dt));
                 } else if (STATE.mode === 'FOCUS') {
                     // 看照片时别再转，不然轮播会晃
                     STATE.rotation.x += (0 - STATE.rotation.x) * (1 - Math.exp(-2 * dt));
