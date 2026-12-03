@@ -27,7 +27,19 @@
 
 把照片放进解压目录下的 `images/` 后刷新，也能自动加载。支持 jpg、jpeg、png、webp、bmp、gif、jfif，文件名可以包含中文和空格。
 
-macOS、Linux 和手机用户可以使用在线版；目前免安装启动器仅提供 Windows 版本。
+## Mac 免安装版
+
+**[下载 Mac 免安装 ZIP](https://robin-christmas-tree.tanhoop32.chatgpt.site/downloads/christmas-tree-macos.zip)**
+
+解压整个 ZIP，双击「启动圣诞树.command」。浏览器会自动打开，点击「选择文件」或「选择文件夹」加载自己的照片。
+
+支持 macOS 13 或以上，Apple 芯片和 Intel 通用，自动识别，不需要 Python 或额外运行环境。依赖与模型已包含，断网也能玩。玩完在启动的终端中按 Control+C，或关闭窗口并确认结束进程。
+
+此版本未使用 Apple Developer ID 签名或公证，首次运行可能被 macOS 阻止。如果你确认下载来自本项目且信任其内容，可按 [Apple 官方说明](https://support.apple.com/102445) 在尝试打开后，到「系统设置 → 隐私与安全性」选择「仍要打开」。也可直接使用在线版。
+
+Mac 专用 ZIP 保留了启动脚本和两个二进制文件的执行权限。GitHub 的 Code → Download ZIP 是源码包；Mac 免安装使用者请下载上面的专用 ZIP。
+
+Linux 和手机用户可以使用在线版。
 
 ## 操作
 
@@ -50,6 +62,7 @@ macOS、Linux 和手机用户可以使用在线版；目前免安装启动器仅
 
 - Windows：直接运行「启动圣诞树.exe」。
 - macOS / Linux 本地运行：安装 Python 3 后执行 `python3 serve.py`，或使用已有静态服务器。
+- Mac 免安装启动器源码与打包工具位于 `launcher/macos/`，仅维护者重新编译时需要 Go；使用者不需要安装 Go。
 - `serve.py` 支持同一 WiFi 下的手机访问。局域网 HTTP 地址下摄像头可能不可用，在线 HTTPS 地址可在授权后使用。
 - `photos.json` 是静态站点空照片清单；本地启动器和 Python 服务会动态列出 `images/`。
 
@@ -64,6 +77,14 @@ Node.js 18 或以上可运行回归测试（普通用户不需要）：
 ```bash
 node --test tests/*.test.cjs
 ```
+
+维护者安装 Go 1.23 或以上后，可在 Windows、macOS 或 Linux 上交叉编译并生成保留 Mac 执行权限的通用 ZIP：
+
+```bash
+node launcher/macos/build.mjs
+```
+
+输出为 `release/christmas-tree-macos.zip`，自动包含 Apple 芯片和 Intel 两个启动器。发布包不含用户照片。Go 启动器单元测试可在 `launcher/macos/` 中用 `go test ./...` 运行。
 
 测试覆盖拖拽、缩放、照片翻页、手势恢复、异步请求竞态和 Windows 启动器静态文件服务。启动器测试在 Windows 上运行。
 
