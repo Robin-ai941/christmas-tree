@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>豪华圣诞树 - 圣诞特别版</title>
+    <title>圣诞树 · 你的照片回忆</title>
+    <meta name="description" content="选择自己的照片，挂上发光的圣诞树。支持鼠标、触摸和摄像头手势，照片只在你的浏览器中读取。">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
     <style>
         /* 修改背景为深色渐变，不再是纯黑 */
@@ -92,7 +93,7 @@
             cursor: pointer; 
             text-transform: uppercase; 
             letter-spacing: 1px; 
-            font-size: 10px;
+            font-size: 14px;
             transition: all 0.4s;
             display: flex;
             align-items: center;
@@ -108,7 +109,7 @@
         
         .hint-text {
             color: rgba(212, 175, 55, 0.5);
-            font-size: 9px;
+            font-size: 12px;
             letter-spacing: 1px;
             text-transform: uppercase;
             text-align: right;
@@ -116,6 +117,9 @@
         }
 
         input[type="file"] { display: none; }
+        a.upload-btn { text-decoration: none; }
+        .privacy-note { margin: 12px 16px 0; max-width: 32rem; text-align: center; color: #e0d9bd; font: 14px/1.6 sans-serif; }
+        .privacy-note a { color: #fceea7; pointer-events: auto; }
 
         /* Webcam feedback */
         #webcam-wrapper {
@@ -266,7 +270,7 @@
             .upload-btn {
                 min-width: 56px !important;
                 padding: 7px 6px !important;
-                font-size: 9px !important;
+                font-size: 14px !important;
                 letter-spacing: 0 !important;
             }
             .hint-text { display: none !important; }
@@ -309,6 +313,7 @@
 
     <div id="ui-layer">
         <h1>圣诞快乐</h1>
+        <p class="privacy-note">选择照片，挂上属于你的回忆。照片仅在本机读取。<br><a href="https://robin-christmas-tree.tanhoop32.chatgpt.site/downloads/christmas-tree-windows.zip" id="download-link">下载 Windows 免安装版</a></p>
         
         <div class="controls-wrapper">
             <div class="btn-group">
@@ -321,8 +326,8 @@
                     选择文件
                     <input type="file" id="file-input" multiple accept="image/*">
                 </label>
-                <button class="upload-btn desktop-only" id="retry-camera-btn">重试摄像头</button>
-                <select class="upload-btn desktop-only" id="camera-select" style="min-width:160px"></select>
+                <button class="upload-btn" id="retry-camera-btn">开启手势</button>
+                <select class="upload-btn desktop-only" id="camera-select" style="display:none;min-width:160px" aria-label="选择摄像头"></select>
                 <button class="upload-btn" id="scatter-btn">散开</button>
                 <button class="upload-btn" id="tree-btn">圣诞树</button>
                 <button class="upload-btn" id="focus-btn">聚焦</button>
@@ -333,7 +338,7 @@
                 <button class="upload-btn desktop-only" id="music-btn" disabled>播放音乐</button>
             </div>
             <div class="hint-text" id="music-name">未选择音乐</div>
-            <div class="hint-text">用“选择文件夹”一次加载全部照片</div>
+            <div class="hint-text">握拳聚拢 · 张掌散开 · 捏合看照片</div>
             <div class="hint-text" style="opacity: 0.7; font-size: 8px;">或把照片丢进 images 文件夹，刷新页面</div>
         </div>
     </div>
@@ -454,7 +459,8 @@
                 if (wrap) wrap.style.display = 'none';
                 debugInfo.innerText = camAllowed ? '手势已跳过（?nogesture）' : '手机端：拖动转视角，双指缩放';
             } else {
-                startCameraAndGestures();
+                document.getElementById('webcam-wrapper').style.display = 'none';
+                debugInfo.innerText = '点击「开启手势」体验隔空控制';
             }
             
             const loader = document.getElementById('loader');
@@ -495,7 +501,7 @@
 
             // 清单接口可用时以它为准（哪怕为空，也说明用户还没放照片）
             if (manifest) {
-                manifest.forEach(url => addLocalPhoto(encodeURI(url), loader));
+                manifest.forEach(url => addLocalPhoto(url.split('/').map(encodeURIComponent).join('/'), loader));
                 return;
             }
 
@@ -1383,6 +1389,11 @@
 
         function startCameraAndGestures(deviceId) {
             cameraEnabled = true;
+            const wrap = document.getElementById('webcam-wrapper');
+            if (wrap) wrap.style.display = '';
+            const button = document.getElementById('retry-camera-btn');
+            if (button) button.textContent = '重试手势';
+            debugInfo.innerText = '正在开启摄像头和加载手势模型…';
             initMediaPipe();
             startCameraSimple(deviceId);
         }
@@ -1402,6 +1413,7 @@
                     const cams = devices.filter(d => d.kind === 'videoinput');
                     const sel = document.getElementById('camera-select');
                     if (sel) {
+                        sel.style.display = cams.length > 1 ? '' : 'none';
                         sel.innerHTML = '';
                         cams.forEach((d, i) => {
                             const opt = document.createElement('option');
@@ -1763,6 +1775,7 @@
             if (camClose) camClose.addEventListener('click', (e) => {
                 e.stopPropagation();
                 stopCamera();
+                document.getElementById('retry-camera-btn').textContent = '开启手势';
                 const wrap = document.getElementById('webcam-wrapper');
                 if (wrap) wrap.style.display = 'none';
                 STATE.hand.detected = false;
@@ -1795,7 +1808,7 @@
             window.addEventListener('keydown', (e) => {
                 const k = e.key.toLowerCase();
                 if (k === 'h') {
-                    const targets = ['.controls-wrapper', '#webcam-wrapper', '#preview-panel'];
+                    const targets = ['.controls-wrapper', '#webcam-wrapper', '#preview-panel', '.privacy-note'];
                     targets.forEach(sel => {
                         const el = document.querySelector(sel);
                         if (el) el.classList.toggle('ui-hidden');

@@ -1,6 +1,12 @@
 @echo off
+chcp 65001 >nul
 title Christmas Tree - Local Preview
 cd /d "%~dp0"
+
+if exist "%~dp0启动圣诞树.exe" (
+    "%~dp0启动圣诞树.exe"
+    exit /b
+)
 
 python serve.py
 if errorlevel 1 py -3 serve.py

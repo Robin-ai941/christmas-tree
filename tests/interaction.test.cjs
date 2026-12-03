@@ -133,7 +133,7 @@ function camera() {
     const video = { srcObject: null, readyState: 2, currentTime: 1 };
     const models = [], streams = [], frames = [];
     const elements = { webcam: video, 'webcam-wrapper': { style: {} },
-        'camera-select': { appendChild() {} } };
+        'camera-select': { style: {}, appendChild() {} } };
     const mediaDevices = {
         async enumerateDevices() { return [{ kind: 'videoinput', deviceId: 'test' }]; },
         async getUserMedia() { const s = stream(); streams.push(s); return s; }

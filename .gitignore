@@ -19,3 +19,6 @@ images/*
 
 # 临时
 *.log
+
+# Generated release packages
+release/
